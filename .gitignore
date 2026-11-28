@@ -18,3 +18,8 @@ __pycache__/
 *.pyc
 .vscode/
 *.swp
+
+# LW3 run outputs land in src/ (out:=src/...); the curated copies live in
+# robotica-BaldaiaLavos/lw3/, so the stray src/ ones are not tracked.
+src/*.csv
+src/*.png

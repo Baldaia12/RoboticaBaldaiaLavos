@@ -1,0 +1,73 @@
+\clearpage
+\section{LW3 — Controlo de velocidade numa circunferência}
+\textbf{Fontes:} CSV e PNG de \source{lw3/}, e \source{src/lite6\_velocity/lite6\_velocity/velocity\_control.py} (Partes A, B e o nó) e \source{src/lite6\_vel\_tools/lite6\_vel\_tools/measure.py} (ferramenta de medição, Parte C). O modelo direto é o da LW1 e a inversa a da LW2, na convenção DH standard, com a pose de \source{link\_eef} em \source{link\_base}. As circunferências C1, C2 e C3 são as de \source{config/lw3\_circles.yaml}; todas têm $\dot\alpha=\pi/2$ rad/s, logo cada volta dura 4 s e três voltas 12 s.
+
+\subsection{Parte A — Trajetória de referência}
+O end-effector segue uma circunferência horizontal de centro $\mathbf c$ e raio $r$, com a ferramenta a apontar para baixo (orientação fixa $R_d=\operatorname{diag}(1,-1,-1)$, isto é \emph{roll} $\pi$). Com $\alpha=\dot\alpha\,t$, a pose e o twist desejados são
+\begin{equation}
+\mathbf p_d(t)=\mathbf c+r\,[\cos\alpha,\ \sin\alpha,\ 0]^\top,\qquad
+\mathbf v_d(t)=\dot{\mathbf p}_d=r\dot\alpha\,[-\sin\alpha,\ \cos\alpha,\ 0]^\top,\qquad
+\boldsymbol\omega_d=\mathbf 0,
+\end{equation}
+e $V_d=[\mathbf v_d;\boldsymbol\omega_d]$. A velocidade linear tem módulo constante $r\dot\alpha$ e é tangente à circunferência; a orientação é constante, logo $\boldsymbol\omega_d=\mathbf 0$. Isto é \source{circle\_reference}, que devolve $(T_d,V_d)$.
+
+\textbf{Circunferência própria (A.2).} O grupo escolheu centro $\mathbf c=(0{,}25,\ 0{,}0,\ 0{,}25)$ m e raio $r=0{,}04$ m: fica na zona de trabalho frontal, longe da base (ao contrário da C3), pelo que se mantém regular, sem mudança de configuração e com margem até $QDOT\_MAX$ e $SIGMA\_MIN$. \textbf{[a preencher: resultado da corrida \source{propria\_closed}.]}
+
+\subsection{Parte B — Jacobiano e leis de controlo}
+A velocidade do end-effector relaciona-se com a das juntas por $[\mathbf v;\boldsymbol\omega]=J(\mathbf q)\,\dot{\mathbf q}$. Como todas as juntas do Lite 6 são de rotação, usou-se o \textbf{Jacobiano geométrico}: a partir dos sete referenciais da LW1 (\source{forward\_kinematics(q, all\_frames=True)}), a coluna da junta $i$ é
+\begin{equation}
+J_i=\begin{bmatrix} \hat z_{i-1}\times(\mathbf p_6-\mathbf o_{i-1})\\[2pt] \hat z_{i-1}\end{bmatrix},
+\end{equation}
+com $\hat z_{i-1}$ o eixo da junta, $\mathbf o_{i-1}$ a origem do referencial $\{i-1\}$ e $\mathbf p_6$ a ponta, todos em $\{0\}$. Validou-se este $J$ contra um Jacobiano numérico por diferenças finitas da FK: erro máximo $2{,}7\times10^{-10}$ em dez configurações aleatórias.
+
+Invertendo o mapa de velocidade (com \source{np.linalg.solve}, sem formar a inversa):
+\begin{equation}
+\text{malha aberta:}\quad \dot{\mathbf q}=J^{-1}V_d,\qquad\qquad
+\text{malha fechada:}\quad \dot{\mathbf q}=J^{-1}\bigl(V_d+K_p\,\mathbf e(T_c,T_d)\bigr),
+\end{equation}
+onde $\mathbf e$ é o \source{pose\_error} fornecido (vetor posição $\mathbf p_d-\mathbf p_c$ e vetor de rotação de $R_d R_c^\top$) e $T_c$ a pose atual pela FK. A malha aberta só segue a velocidade e deixa o erro de discretização acumular; a fechada acrescenta uma correção proporcional ao erro de pose, que o puxa de volta.
+
+\textbf{Constantes.} $DT=0{,}02$ s (50 Hz): com $\dot\alpha=\pi/2$, cada volta são 200 passos de controlo. Em malha fechada o erro decai como $e_{k+1}\approx(1-K_pDT)\,e_k$; com $K_p=5{,}0$ tem-se $K_pDT=0{,}1\ll 2$, logo o laço é estável e bem amortecido, com constante de tempo $1/K_p=0{,}2$ s. Amostrando as três circunferências (361 pontos cada), C1 e C2 precisam de $|\dot q|\lesssim0{,}43$ rad/s e mantêm o menor valor singular de $J$ em $\sigma\approx0{,}13$, enquanto a C3 passa perto da singularidade da base ($\sigma$ até $\approx0{,}03$, $|\dot q|$ até $\approx1{,}27$ rad/s, com pontos sem solução na gama). Daí $QDOT\_MAX=0{,}8$ rad/s (acima do que C1/C2 pedem, abaixo do pico da C3) e $SIGMA\_MIN=0{,}05$ (abaixo do $\sigma$ de C1/C2, acima do mínimo da C3).
+
+\subsection{Parte B — Nó ROS 2}
+\source{VelocityNode} é uma máquina de estados. Ao receber os primeiros \source{/joint\_states}, resolve a inversa do ponto inicial ($t=0$) mais próximo da pose atual (LW2) e envia-o como trajetória de um ponto a atingir em \source{start\_time}; publica \source{moving\_to\_start} (ou \source{unreachable}). Atingido o ponto, passa a \source{running} e começa a contar $t$. A cada \source{DT}: publica $T_d(t)$ em \source{/lite6\_vel/reference}; se o menor valor singular de $J$ for inferior a \source{SIGMA\_MIN} publica \source{singular} e pára; calcula $\dot{\mathbf q}$ pela lei escolhida; se algum $|\dot q_i|$ exceder \source{QDOT\_MAX} publica \source{too\_fast} e pára; senão envia $\mathbf q+DT\,\dot{\mathbf q}$. Ao fim das voltas publica \source{done}. O estado sai em \source{/lite6\_vel/status} (QoS \source{TRANSIENT\_LOCAL}).
+
+\subsection{Parte C — Ferramenta de medição}
+É um pacote separado (\source{lite6\_vel\_tools}), só de leitura, que não altera o \source{lite6\_velocity}. O nó \source{measure} subscreve \source{/joint\_states}, \source{/lite6\_vel/reference} e \source{/lite6\_vel/status}; obtém a pose real pela FK da LW1 sobre os ângulos medidos e, enquanto o estado é \source{running}, regista por amostra: o erro de posição (total, no plano e em z), o erro de orientação, as velocidades de junta (do \source{/joint\_states} ou por diferenças finitas), a maior delas e $\sigma(J)$ por SVD. No fim escreve um CSV e um PNG com seis painéis.
+
+\subsection{Parte D — Verificação em Gazebo}
+\begin{center}\small
+\begin{tabular}{@{}lccrrrr@{}}\toprule
+Corrida & Lei & Fim & Erro méd. [mm] & Erro máx [mm] & $\sigma_{\min}(J)$ & máx $|\dot q|$ [rad/s]\\\midrule
+C1 & fechada & \source{done} & 3,25 & 5,36 & 0,130 & 0,50\\
+C1 & aberta  & \source{done} & 15,30 & 24,14 & 0,128 & 0,44\\
+C3 & fechada & \source{too\_fast} (0,98 s) & 2,95$^\ast$ & 4,30$^\ast$ & 0,063$^\ast$ & 0,73$^\ast$\\
+C2 & fechada & \textbf{[a preencher]} & & & &\\
+C2 & aberta  & \textbf{[a preencher]} & & & &\\
+Própria & fechada & \textbf{[a preencher]} & & & &\\\bottomrule
+\end{tabular}
+\captionof{table}{Corridas em Gazebo, 3 voltas, $\dot\alpha=\pi/2$. Erro de posição total; erro de orientação $<0{,}03^\circ$ em todas. $^\ast$C3 parou aos 0,98 s, valores até à paragem; o $|\dot q|$ \emph{medido} (0,73) fica abaixo de $QDOT\_MAX$ porque o controlador suaviza, mas o $|\dot q|$ \emph{comandado} ultrapassou 0,8 e disparou a paragem.}
+\end{center}
+\begin{center}
+\includegraphics[width=0.92\linewidth]{images/lw3_C1_closed.png}\\
+\captionof{figure}{C1, malha fechada. O círculo real (laranja) assenta sobre o desejado; erro de posição $\sim$3 mm, $\sigma(J)\approx0{,}13$ e $|\dot q|$ bem abaixo do limite.}
+\end{center}
+
+\subsection{E — Análise}
+\textbf{Malha aberta vs. fechada (C1).} A fechada tem erro médio de 3,3 mm contra 15,3 mm da aberta — cerca de $5\times$ menor —, com $\sigma(J)$ e $|\dot q|$ praticamente iguais. A diferença não vem da cinemática nem de singularidades, vem só da realimentação: a aberta deixa a deriva acumular (o círculo real sai deslocado e mais pequeno), a fechada corrige-a a cada passo.
+\begin{center}
+\includegraphics[width=0.92\linewidth]{images/lw3_C1_open.png}\\
+\captionof{figure}{C1, malha aberta: o círculo real (laranja) escorrega para fora do desejado e o erro oscila até $\sim$24 mm.}
+\end{center}
+
+\textbf{Singularidade (C3).} Com o centro perto da base, seguir a circunferência exigiria velocidades de junta muito grandes; o $J^{-1}$ amplifica-as à medida que $\sigma(J)$ desce. O nó detetou que a velocidade comandada passaria $QDOT\_MAX$ e parou em \source{too\_fast} aos 0,98 s, antes de forçar o braço — a proteção a funcionar.
+\begin{center}
+\includegraphics[width=0.92\linewidth]{images/lw3_C3_closed.png}\\
+\captionof{figure}{C3, malha fechada: só um arco curto antes de a paragem \source{too\_fast} disparar.}
+\end{center}
+
+\textbf{E.2 — efeito de $K_p$ e $DT$.} \textbf{[a preencher: varrer $K_p$ e $DT$ e confirmar a região estável $K_pDT<2$; mostrar que $K_p$ maior reduz o erro mas aproxima a instabilidade.]}
+
+\textbf{Braço real.} \textbf{[a preencher: repetir C1 (aberta e fechada) no braço, sufixo \source{\_real}, e comparar com o Gazebo.]}
+
+\textbf{Vídeo.} \textbf{[a preencher: \href{\repo/lw3/lw3_vel_real.mp4}{execução no braço}, $\sim$60 s.]}

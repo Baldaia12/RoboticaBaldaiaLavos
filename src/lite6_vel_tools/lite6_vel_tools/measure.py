@@ -119,15 +119,24 @@ class MeasureNode(Node):
         self.T_ref = T
 
     def on_status(self, msg):
-        """Start recording on 'running'; finish on a terminal status."""
+        """Start recording on 'running'; finish on a terminal status.
+
+        A terminal status ('done', 'singular'...) received BEFORE we ever saw
+        'running' is stale: it is the latched status of an earlier run, still
+        held on the (TRANSIENT_LOCAL) topic by a vel_node that is still alive.
+        Ignore it and keep waiting for a fresh 'running'.
+        """
         status = msg.data
         if status == 'running' and not self.recording and not self.finished:
             self.recording = True
             self.t0 = self.clock_s()
             self.get_logger().info("status 'running': recording started")
-        elif status in TERMINAL and not self.finished:
+        elif status in TERMINAL and self.recording and not self.finished:
             self.get_logger().info(f"status '{status}': finishing")
             self.finish(status)
+        elif status in TERMINAL and not self.recording and not self.finished:
+            self.get_logger().info(
+                f"ignoring stale '{status}' from an earlier run; waiting for a fresh 'running'")
 
     def on_joint(self, msg):
         """One row per joint state, while running and a reference is known."""

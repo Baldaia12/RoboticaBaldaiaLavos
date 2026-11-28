@@ -433,10 +433,12 @@ class VelocityNode(Node):
             self.set_status('unreachable')
             return
         self.q_start = q_start
-        self.send_target(q_start, self.start_time)
-        self.t_cmd = self.clock_s()
         self.phase = 'moving_to_start'
         self.set_status('moving_to_start')
+        # The trajectory itself is sent from on_timer, once the controller has
+        # actually subscribed: a message published here, in the very first
+        # /joint_states callback, is easily lost to DDS discovery timing, and
+        # the arm would never leave its place.
 
     def on_timer(self) -> None:
         """The control loop, every dt seconds."""
@@ -445,11 +447,21 @@ class VelocityNode(Node):
             return                                  # nothing to do / already stopped
 
         if self.phase == 'moving_to_start':
+            if self.t_cmd is None:                  # start goal not sent yet
+                if self.traj_pub.get_subscription_count() == 0:
+                    return                          # wait for the controller
+                self.send_target(self.q_start, self.start_time)
+                self.t_cmd = self.clock_s()
+                return
             reached = np.max(np.abs(self.q - self.q_start)) < 1e-2
-            if self.clock_s() - self.t_cmd >= self.start_time and reached:
-                self.t0 = self.clock_s()            # t = 0 is now
-                self.phase = 'running'
-                self.set_status('running')
+            if self.clock_s() - self.t_cmd >= self.start_time:
+                if reached:
+                    self.t0 = self.clock_s()        # t = 0 is now
+                    self.phase = 'running'
+                    self.set_status('running')
+                else:                               # goal lost, or not there yet
+                    self.send_target(self.q_start, self.start_time)
+                    self.t_cmd = self.clock_s()
             return
 
         # phase == 'running'
