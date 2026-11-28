@@ -11,7 +11,7 @@ O end-effector segue uma circunferência horizontal de centro $\mathbf c$ e raio
 \end{equation}
 e $V_d=[\mathbf v_d;\boldsymbol\omega_d]$. A velocidade linear tem módulo constante $r\dot\alpha$ e é tangente à circunferência; a orientação é constante, logo $\boldsymbol\omega_d=\mathbf 0$. Isto é \source{circle\_reference}, que devolve $(T_d,V_d)$.
 
-\textbf{Circunferência própria (A.2).} O grupo escolheu centro $\mathbf c=(0{,}25,\ 0{,}0,\ 0{,}25)$ m e raio $r=0{,}04$ m: fica na zona de trabalho frontal, longe da base (ao contrário da C3), pelo que se mantém regular, sem mudança de configuração e com margem até $QDOT\_MAX$ e $SIGMA\_MIN$. \textbf{[a preencher: resultado da corrida \source{propria\_closed}.]}
+\textbf{Circunferência própria (A.2).} O grupo escolheu centro $\mathbf c=(0{,}25,\ 0{,}0,\ 0{,}25)$ m e raio $r=0{,}04$ m: fica na zona de trabalho frontal, longe da base (ao contrário da C3), pelo que se mantém regular, sem mudança de configuração e com margem até $QDOT\_MAX$ e $SIGMA\_MIN$. Em Gazebo (3 voltas) confirmou-se: $\sigma(J)\approx0{,}13$ e máx $|\dot q|\approx0{,}40$ rad/s, com erro médio de 2,7 mm em malha fechada — menor que C1/C2, por o raio ser mais pequeno e logo a velocidade linear $r\dot\alpha$ também.
 
 \subsection{Parte B — Jacobiano e leis de controlo}
 A velocidade do end-effector relaciona-se com a das juntas por $[\mathbf v;\boldsymbol\omega]=J(\mathbf q)\,\dot{\mathbf q}$. Como todas as juntas do Lite 6 são de rotação, usou-se o \textbf{Jacobiano geométrico}: a partir dos sete referenciais da LW1 (\source{forward\_kinematics(q, all\_frames=True)}), a coluna da junta $i$ é
@@ -41,10 +41,11 @@ onde $\mathbf e$ é o \source{pose\_error} fornecido (vetor posição $\mathbf p
 Corrida & Lei & Fim & Erro méd. [mm] & Erro máx [mm] & $\sigma_{\min}(J)$ & máx $|\dot q|$ [rad/s]\\\midrule
 C1 & fechada & \source{done} & 3,25 & 5,36 & 0,130 & 0,50\\
 C1 & aberta  & \source{done} & 15,30 & 24,14 & 0,128 & 0,44\\
+C2 & fechada & \source{done} & 3,37 & 6,22 & 0,127 & 0,49\\
+C2 & aberta  & \source{done} & 14,54 & 24,85 & 0,132 & 0,42\\
 C3 & fechada & \source{too\_fast} (0,98 s) & 2,95$^\ast$ & 4,30$^\ast$ & 0,063$^\ast$ & 0,73$^\ast$\\
-C2 & fechada & \textbf{[a preencher]} & & & &\\
-C2 & aberta  & \textbf{[a preencher]} & & & &\\
-Própria & fechada & \textbf{[a preencher]} & & & &\\\bottomrule
+Própria & fechada & \source{done} & 2,71 & 5,33 & 0,131 & 0,40\\
+Própria & aberta  & \source{done} & 8,81 & 14,40 & 0,131 & 0,34\\\bottomrule
 \end{tabular}
 \captionof{table}{Corridas em Gazebo, 3 voltas, $\dot\alpha=\pi/2$. Erro de posição total; erro de orientação $<0{,}03^\circ$ em todas. $^\ast$C3 parou aos 0,98 s, valores até à paragem; o $|\dot q|$ \emph{medido} (0,73) fica abaixo de $QDOT\_MAX$ porque o controlador suaviza, mas o $|\dot q|$ \emph{comandado} ultrapassou 0,8 e disparou a paragem.}
 \end{center}
@@ -54,7 +55,7 @@ Própria & fechada & \textbf{[a preencher]} & & & &\\\bottomrule
 \end{center}
 
 \subsection{E — Análise}
-\textbf{Malha aberta vs. fechada (C1).} A fechada tem erro médio de 3,3 mm contra 15,3 mm da aberta — cerca de $5\times$ menor —, com $\sigma(J)$ e $|\dot q|$ praticamente iguais. A diferença não vem da cinemática nem de singularidades, vem só da realimentação: a aberta deixa a deriva acumular (o círculo real sai deslocado e mais pequeno), a fechada corrige-a a cada passo.
+\textbf{Malha aberta vs. fechada (C1).} A fechada tem erro médio de 3,3 mm contra 15,3 mm da aberta — cerca de $5\times$ menor —, com $\sigma(J)$ e $|\dot q|$ praticamente iguais. A diferença não vem da cinemática nem de singularidades, vem só da realimentação: a aberta deixa a deriva acumular (o círculo real sai deslocado e mais pequeno), a fechada corrige-a a cada passo. A C2 repete o padrão: 3,4 mm (fechada) contra 14,5 mm (aberta).
 \begin{center}
 \includegraphics[width=0.92\linewidth]{images/lw3_C1_open.png}\\
 \captionof{figure}{C1, malha aberta: o círculo real (laranja) escorrega para fora do desejado e o erro oscila até $\sim$24 mm.}
@@ -66,7 +67,16 @@ Própria & fechada & \textbf{[a preencher]} & & & &\\\bottomrule
 \captionof{figure}{C3, malha fechada: só um arco curto antes de a paragem \source{too\_fast} disparar.}
 \end{center}
 
-\textbf{E.2 — efeito de $K_p$ e $DT$.} \textbf{[a preencher: varrer $K_p$ e $DT$ e confirmar a região estável $K_pDT<2$; mostrar que $K_p$ maior reduz o erro mas aproxima a instabilidade.]}
+\textbf{E.2 — efeito de $K_p$ e $DT$.} A dinâmica discreta do erro em malha fechada é $e_{k+1}\approx(1-K_pDT)\,e_k$, estável se $|1-K_pDT|<1$, isto é $0<K_pDT<2$. Simulando a própria lei ($\dot{\mathbf q}=J^{-1}(V_d+K_p\mathbf e)$ integrada sobre a C1, 3 voltas, sem o atraso do controlador real) confirma-se a fronteira e o compromisso:
+\begin{center}\small
+\begin{tabular}{@{}lrrrrrr@{}}\toprule
+$K_p$ (com $DT=0{,}02$) & 1 & 5 & 25 & 50 & 100 & 120\\
+$K_pDT$ & 0,02 & 0,10 & 0,50 & 1,00 & 2,00 & 2,40\\
+Erro médio [mm] & 0,67 & 0,23 & 0,05 & 0,02 & 0,02 & 374,5\\\bottomrule
+\end{tabular}
+\captionof{table}{Varrimento de $K_p$ a $DT$ fixo. O erro de atraso decresce $\sim1/K_p$; ao ultrapassar $K_pDT=2$ (em $K_p\approx120$) o erro salta várias ordens de grandeza: instabilidade.}
+\end{center}
+Com $DT=0{,}02$ fixo, aumentar $K_p$ reduz o erro de atraso (o erro de regime de um alvo em movimento escala $\sim1/K_p$), de $0{,}67$ mm em $K_p=1$ até $\sim0{,}02$ mm em $K_p=50$; ao cruzar $K_pDT=2$ o erro explode ($0{,}02\to374{,}5$ mm). Com $K_p=5$ fixo, aumentar $DT$ sobe o erro ($0{,}23$ mm a $DT=0{,}02$; $7{,}7$ mm a $DT=0{,}4$, já em $K_pDT=2$) e cruza a mesma fronteira em $DT\approx0{,}4$--$0{,}5$ s. A escolha do grupo, $K_p=5$ e $DT=0{,}02$, dá $K_pDT=0{,}10$, bem dentro da zona estável, com constante de tempo $1/K_p=0{,}2$ s. Os valores absolutos deste modelo idealizado são menores que no Gazebo (onde o atraso do controlador dá $\sim3$ mm na C1); a simulação fixa a região estável e a tendência, não a magnitude.
 
 \textbf{Braço real.} \textbf{[a preencher: repetir C1 (aberta e fechada) no braço, sufixo \source{\_real}, e comparar com o Gazebo.]}
 
