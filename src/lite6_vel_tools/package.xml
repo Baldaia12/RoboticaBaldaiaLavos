@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>lite6_vel_tools</name>
+  <version>0.1.0</version>
+  <description>
+    Labwork 3 Part C: measurement tool for the velocity control of the UFACTORY
+    Lite 6. Listens to vel_node (lite6_velocity) and records the tracking error
+    along the circle. Uses the forward kinematics of Labwork 1 (lite6_kinematics).
+    Robotics (02000537), 2026/2027.
+  </description>
+  <maintainer email="cazevedo@ipn.pt">cazevedo</maintainer>
+  <license>MIT</license>
+
+  <exec_depend>lite6_kinematics</exec_depend>
+  <exec_depend>lite6_velocity</exec_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-matplotlib</exec_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
