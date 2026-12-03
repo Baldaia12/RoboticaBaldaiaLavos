@@ -89,6 +89,11 @@ def quat_to_matrix(x, y, z, w):
     ])
 
 
+def stamp_s(stamp):
+    """Seconds of a builtin_interfaces/Time (0.0 if unset)."""
+    return stamp.sec + stamp.nanosec * 1e-9
+
+
 def rpy_to_matrix(roll, pitch, yaw):
     """R = Rz(yaw) Ry(pitch) Rx(roll): X-Y-Z fixed angles, as the controller reports them."""
     cr, sr = math.cos(roll), math.sin(roll)
@@ -111,11 +116,13 @@ class MeasureNode(Node):
         # where the actual pose comes from: auto = robot_states if it arrives
         # (robot), else tf (Gazebo), else forward kinematics
         self.declare_parameter('source', 'auto')    # auto | robot_states | tf | fk
+        self.declare_parameter('alpha_dot', math.pi / 2)   # rad/s, as in vel_node
 
         out = str(self.get_parameter('out').value)
         self.base = out or 'lite6_vel_' + datetime.now().strftime('%Y%m%d_%H%M%S')
         self.autostop = bool(self.get_parameter('autostop').value)
         self.source = str(self.get_parameter('source').value)
+        self.alpha_dot = float(self.get_parameter('alpha_dot').value)
         self.ctrl_T = None          # latest pose reported by the controller
         self.ctrl_t = None
         self.src_logged = False
@@ -187,12 +194,15 @@ class MeasureNode(Node):
                 self.get_logger().info(f'controller TCP offset {off} (removed to get link_eef)')
                 self.off_logged = True
         self.ctrl_T, self.ctrl_t = T, self.clock_s()
+        self.ctrl_stamp = stamp_s(msg.header.stamp)
 
-    def actual_pose(self, T_fk):
-        """The measured pose of link_eef in link_base, and where it came from."""
+    def actual_pose(self, T_fk, js_stamp):
+        """The measured pose of link_eef in link_base, where it came from, and
+        the time it refers to (its own stamp: e_s compares p(t) with p_d(t) at
+        that same instant, not at the time the message happened to arrive)."""
         if (self.source in ('auto', 'robot_states') and self.ctrl_T is not None
                 and self.clock_s() - self.ctrl_t < 0.5):
-            return self.ctrl_T, 'robot_states'
+            return self.ctrl_T, 'robot_states', self.ctrl_stamp or self.clock_s()
         if self.tf_buffer is not None and self.source in ('auto', 'tf'):
             try:
                 tr = self.tf_buffer.lookup_transform(BASE_FRAME, 'link_eef', Time())
@@ -200,10 +210,10 @@ class MeasureNode(Node):
                 o, p = tr.transform.rotation, tr.transform.translation
                 T[:3, :3] = quat_to_matrix(o.x, o.y, o.z, o.w)
                 T[:3, 3] = [p.x, p.y, p.z]
-                return T, 'tf'
+                return T, 'tf', stamp_s(tr.header.stamp) or self.clock_s()
             except Exception:
                 pass
-        return T_fk, 'fk'
+        return T_fk, 'fk', js_stamp
 
     def on_status(self, msg):
         """Start recording on 'running'; finish on a terminal status.
@@ -233,7 +243,8 @@ class MeasureNode(Node):
         if not all(n in pos for n in JOINT_NAMES):
             return                                  # not a state of this arm
         q = np.array([pos[n] for n in JOINT_NAMES], dtype=float)
-        t = self.clock_s() - self.t0
+        js_stamp = stamp_s(msg.header.stamp) or self.clock_s()
+        t = js_stamp - self.t0                      # time of these angles
 
         # joint speeds: prefer the driver's own, else finite differences
         vel = dict(zip(msg.name, msg.velocity)) if msg.velocity else {}
@@ -246,7 +257,8 @@ class MeasureNode(Node):
         self.prev = (t, q)
 
         T_fk = forward_kinematics(q)                # LW1 FK of the measured angles
-        T_act, src = self.actual_pose(T_fk)         # robot_states / tf / fk
+        T_act, src, pose_stamp = self.actual_pose(T_fk, js_stamp)   # robot_states / tf / fk
+        t_pose = pose_stamp - self.t0               # time the measured pose refers to
         if not self.src_logged:
             self.get_logger().info(f'actual pose taken from: {src}')
             self.src_logged = True
@@ -258,7 +270,7 @@ class MeasureNode(Node):
         sigma = float(np.linalg.svd(jacobian(q), compute_uv=False).min())
 
         self.rows.append(dict(
-            t=t,
+            t=t_pose,
             ref_x=float(self.T_ref[0, 3]), ref_y=float(self.T_ref[1, 3]), ref_z=float(self.T_ref[2, 3]),
             act_x=float(T_act[0, 3]), act_y=float(T_act[1, 3]), act_z=float(T_act[2, 3]),
             e_pos=e_pos, e_xy=e_xy, e_z=e_z, e_ang=e_ang, sigma=sigma,
@@ -309,11 +321,16 @@ class MeasureNode(Node):
         for r in self.rows:
             r['er'] = math.hypot(r['act_x'] - cx, r['act_y'] - cy) - radius
             r['ez'] = r['act_z'] - cz
+            # e_s with the desired point at the same instant: p_d(t), start at angle 0
+            a = self.alpha_dot * r['t']
+            r['es'] = math.sqrt((r['act_x'] - cx - radius * math.cos(a)) ** 2
+                                + (r['act_y'] - cy - radius * math.sin(a)) ** 2
+                                + (r['act_z'] - cz) ** 2)
 
     def write_csv(self):
         path = self.base + '.csv'
         cols = ['t', 'ref_x', 'ref_y', 'ref_z', 'act_x', 'act_y', 'act_z',
-                'er', 'ez', 'e_pos', 'e_xy', 'e_z', 'e_ang', 'sigma', 'qd_max'] \
+                'er', 'ez', 'es', 'e_pos', 'e_xy', 'e_z', 'e_ang', 'sigma', 'qd_max'] \
             + [f'q{i + 1}' for i in range(6)] + [f'qd{i + 1}' for i in range(6)] \
             + ['src', 'fk_x', 'fk_y', 'fk_z']
         with open(path, 'w', newline='') as f:
@@ -322,7 +339,7 @@ class MeasureNode(Node):
             for r in self.rows:
                 w.writerow([r['t'], r['ref_x'], r['ref_y'], r['ref_z'],
                             r['act_x'], r['act_y'], r['act_z'],
-                            r['er'], r['ez'],
+                            r['er'], r['ez'], r['es'],
                             r['e_pos'], r['e_xy'], r['e_z'], r['e_ang'],
                             r['sigma'], r['qd_max'], *r['q'], *r['qd'],
                             r['src'], r['fk_x'], r['fk_y'], r['fk_z']])
@@ -352,7 +369,7 @@ class MeasureNode(Node):
         # handout errors (Table 3): er radial, ez height, es tracking
         ax[0, 1].plot(t, get('er') * 1e3, label='er (radial)')
         ax[0, 1].plot(t, np.abs(get('ez')) * 1e3, label='|ez| (height)')
-        ax[0, 1].plot(t, get('e_pos') * 1e3, label='es (tracking)')
+        ax[0, 1].plot(t, get('es') * 1e3, label='es (tracking)')
         ax[0, 1].set_title('errors er / ez / es'); ax[0, 1].set_xlabel('t [s]')
         ax[0, 1].set_ylabel('error [mm]'); ax[0, 1].legend()
 
@@ -389,7 +406,7 @@ class MeasureNode(Node):
     def print_summary(self, status):
         er = np.array([r['er'] for r in self.rows])
         ez = np.array([r['ez'] for r in self.rows])
-        es = np.array([r['e_pos'] for r in self.rows])
+        es = np.array([r['es'] for r in self.rows])
         e_ang = np.array([r['e_ang'] for r in self.rows])
         sigma = np.array([r['sigma'] for r in self.rows])
         qd_max = np.array([r['qd_max'] for r in self.rows])

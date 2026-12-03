@@ -19,6 +19,7 @@ setup(
     entry_points={
         'console_scripts': [
             'measure = lite6_vel_tools.measure:main',
+            'ik_follow = lite6_vel_tools.ik_follow:main',
         ],
     },
 )

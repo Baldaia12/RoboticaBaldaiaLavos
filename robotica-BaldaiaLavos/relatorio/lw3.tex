@@ -1,83 +1,130 @@
 \clearpage
 \section{LW3 — Controlo de velocidade numa circunferência}
-\textbf{Fontes:} CSV e PNG de \source{lw3/}, e \source{src/lite6\_velocity/lite6\_velocity/velocity\_control.py} (Partes A, B e o nó) e \source{src/lite6\_vel\_tools/lite6\_vel\_tools/measure.py} (ferramenta de medição, Parte C). O modelo direto é o da LW1 e a inversa a da LW2, na convenção DH standard, com a pose de \source{link\_eef} em \source{link\_base}. As circunferências C1, C2 e C3 são as de \source{config/lw3\_circles.yaml}; todas têm $\dot\alpha=\pi/2$ rad/s, logo cada volta dura 4 s e três voltas 12 s.
+\textbf{Fontes:} \source{src/lite6\_velocity/lite6\_velocity/velocity\_control.py} (o único ficheiro editado do pacote), as ferramentas do grupo em \source{src/lite6\_vel\_tools/} (\source{measure}, \source{metrics}, \source{ik\_follow}) e os registos brutos em \source{lw3/}. Cinemática direta da LW1 e inversa da LW2, sem alterações; $\{0\}=$\source{link\_base}, $\{6\}=$\source{link\_eef}. Todas as corridas usam as constantes finais da Tabela~\ref{tab:lw3const}.
 
-\subsection{Parte A — Trajetória de referência}
-O end-effector segue uma circunferência horizontal de centro $\mathbf c$ e raio $r$, com a ferramenta a apontar para baixo (orientação fixa $R_d=\operatorname{diag}(1,-1,-1)$, isto é \emph{roll} $\pi$). Com $\alpha=\dot\alpha\,t$, a pose e o twist desejados são
+\subsection{Parte A — Tarefa}
+Com $\alpha=\dot\alpha t$, $\dot\alpha=\pi/2$ rad/s (4 s por volta), a referência é
 \begin{equation}
-\mathbf p_d(t)=\mathbf c+r\,[\cos\alpha,\ \sin\alpha,\ 0]^\top,\qquad
-\mathbf v_d(t)=\dot{\mathbf p}_d=r\dot\alpha\,[-\sin\alpha,\ \cos\alpha,\ 0]^\top,\qquad
-\boldsymbol\omega_d=\mathbf 0,
+\mathbf p_d=\mathbf c+r[\cos\alpha,\ \sin\alpha,\ 0]^\top,\qquad
+\mathbf v_d=r\dot\alpha[-\sin\alpha,\ \cos\alpha,\ 0]^\top,\qquad
+R_d=\operatorname{diag}(1,-1,-1),\ \boldsymbol\omega_d=\mathbf 0,
 \end{equation}
-e $V_d=[\mathbf v_d;\boldsymbol\omega_d]$. A velocidade linear tem módulo constante $r\dot\alpha$ e é tangente à circunferência; a orientação é constante, logo $\boldsymbol\omega_d=\mathbf 0$. Isto é \source{circle\_reference}, que devolve $(T_d,V_d)$.
-
-\textbf{Circunferência própria (A.2).} O grupo escolheu centro $\mathbf c=(0{,}25,\ 0{,}0,\ 0{,}25)$ m e raio $r=0{,}04$ m: fica na zona de trabalho frontal, longe da base (ao contrário da C3), pelo que se mantém regular, sem mudança de configuração e com margem até $QDOT\_MAX$ e $SIGMA\_MIN$. Em Gazebo (3 voltas) confirmou-se: $\sigma(J)\approx0{,}13$ e máx $|\dot q|\approx0{,}40$ rad/s, com erro médio de 2,7 mm em malha fechada — menor que C1/C2, por o raio ser mais pequeno e logo a velocidade linear $r\dot\alpha$ também.
-
-\subsection{Parte B — Jacobiano e leis de controlo}
-A velocidade do end-effector relaciona-se com a das juntas por $[\mathbf v;\boldsymbol\omega]=J(\mathbf q)\,\dot{\mathbf q}$. Como todas as juntas do Lite 6 são de rotação, usou-se o \textbf{Jacobiano geométrico}: a partir dos sete referenciais da LW1 (\source{forward\_kinematics(q, all\_frames=True)}), a coluna da junta $i$ é
-\begin{equation}
-J_i=\begin{bmatrix} \hat z_{i-1}\times(\mathbf p_6-\mathbf o_{i-1})\\[2pt] \hat z_{i-1}\end{bmatrix},
-\end{equation}
-com $\hat z_{i-1}$ o eixo da junta, $\mathbf o_{i-1}$ a origem do referencial $\{i-1\}$ e $\mathbf p_6$ a ponta, todos em $\{0\}$. Validou-se este $J$ contra um Jacobiano numérico por diferenças finitas da FK: erro máximo $2{,}7\times10^{-10}$ em dez configurações aleatórias.
-
-Invertendo o mapa de velocidade (com \source{np.linalg.solve}, sem formar a inversa):
-\begin{equation}
-\text{malha aberta:}\quad \dot{\mathbf q}=J^{-1}V_d,\qquad\qquad
-\text{malha fechada:}\quad \dot{\mathbf q}=J^{-1}\bigl(V_d+K_p\,\mathbf e(T_c,T_d)\bigr),
-\end{equation}
-onde $\mathbf e$ é o \source{pose\_error} fornecido (vetor posição $\mathbf p_d-\mathbf p_c$ e vetor de rotação de $R_d R_c^\top$) e $T_c$ a pose atual pela FK. A malha aberta só segue a velocidade e deixa o erro de discretização acumular; a fechada acrescenta uma correção proporcional ao erro de pose, que o puxa de volta.
-
-\textbf{Constantes.} $DT=0{,}02$ s (50 Hz): com $\dot\alpha=\pi/2$, cada volta são 200 passos de controlo. Em malha fechada o erro decai como $e_{k+1}\approx(1-K_pDT)\,e_k$; com $K_p=5{,}0$ tem-se $K_pDT=0{,}1\ll 2$, logo o laço é estável e bem amortecido, com constante de tempo $1/K_p=0{,}2$ s. Amostrando as três circunferências (361 pontos cada), C1 e C2 precisam de $|\dot q|\lesssim0{,}43$ rad/s e mantêm o menor valor singular de $J$ em $\sigma\approx0{,}13$, enquanto a C3 passa perto da singularidade da base ($\sigma$ até $\approx0{,}03$, $|\dot q|$ até $\approx1{,}27$ rad/s, com pontos sem solução na gama). Daí $QDOT\_MAX=0{,}8$ rad/s (acima do que C1/C2 pedem, abaixo do pico da C3) e $SIGMA\_MIN=0{,}05$ (abaixo do $\sigma$ de C1/C2, acima do mínimo da C3).
-
-\subsection{Parte B — Nó ROS 2}
-\source{VelocityNode} é uma máquina de estados. Ao receber os primeiros \source{/joint\_states}, resolve a inversa do ponto inicial ($t=0$) mais próximo da pose atual (LW2) e envia-o como trajetória de um ponto a atingir em \source{start\_time}; publica \source{moving\_to\_start} (ou \source{unreachable}). Atingido o ponto, passa a \source{running} e começa a contar $t$. A cada \source{DT}: publica $T_d(t)$ em \source{/lite6\_vel/reference}; se o menor valor singular de $J$ for inferior a \source{SIGMA\_MIN} publica \source{singular} e pára; calcula $\dot{\mathbf q}$ pela lei escolhida; se algum $|\dot q_i|$ exceder \source{QDOT\_MAX} publica \source{too\_fast} e pára; senão envia $\mathbf q+DT\,\dot{\mathbf q}$. Ao fim das voltas publica \source{done}. O estado sai em \source{/lite6\_vel/status} (QoS \source{TRANSIENT\_LOCAL}).
-
-\subsection{Parte C — Ferramenta de medição}
-É um pacote separado (\source{lite6\_vel\_tools}), só de leitura, que não altera o \source{lite6\_velocity}. O nó \source{measure} subscreve \source{/joint\_states}, \source{/lite6\_vel/reference} e \source{/lite6\_vel/status}; obtém a pose real pela FK da LW1 sobre os ângulos medidos e, enquanto o estado é \source{running}, regista por amostra: o erro de posição (total, no plano e em z), o erro de orientação, as velocidades de junta (do \source{/joint\_states} ou por diferenças finitas), a maior delas e $\sigma(J)$ por SVD. No fim escreve um CSV e um PNG com seis painéis.
-
-\subsection{Parte D — Verificação em Gazebo}
+($R_d$: \emph{roll} $\pi$, ferramenta vertical para baixo), devolvida por \source{circle\_reference} como $(T_d,V_d)$. Amostrando cada circunferência em 361 pontos, com \source{inverse\_kinematics} e \source{select\_solution} da LW2 (solução mais próxima da anterior):
 \begin{center}\small
-\begin{tabular}{@{}lccrrrr@{}}\toprule
-Corrida & Lei & Fim & Erro méd. [mm] & Erro máx [mm] & $\sigma_{\min}(J)$ & máx $|\dot q|$ [rad/s]\\\midrule
-C1 & fechada & \source{done} & 3,25 & 5,36 & 0,130 & 0,50\\
-C1 & aberta  & \source{done} & 15,30 & 24,14 & 0,128 & 0,44\\
-C2 & fechada & \source{done} & 3,37 & 6,22 & 0,127 & 0,49\\
-C2 & aberta  & \source{done} & 14,54 & 24,85 & 0,132 & 0,42\\
-C3 & fechada & \source{too\_fast} (0,98 s) & 2,95$^\ast$ & 4,30$^\ast$ & 0,063$^\ast$ & 0,73$^\ast$\\
-Própria & fechada & \source{done} & 2,71 & 5,33 & 0,131 & 0,40\\
-Própria & aberta  & \source{done} & 8,81 & 14,40 & 0,131 & 0,34\\\bottomrule
+\begin{tabular}{@{}lccccc@{}}\toprule
+ & Centro (m), raio (m) & Todos com solução & Mudança de configuração & $\sigma_{\min}(J)$ & máx $|\dot q|$ [rad/s]\\\midrule
+C1 & $(0{,}25;0;0{,}20)$, 0,05 & sim & não & 0,130 & 0,43\\
+C2 & $(0{,}20;0{,}12;0{,}25)$, 0,05 & sim & não & 0,127 & 0,43\\
+C3 & $(0{,}07;0;0{,}25)$, 0,05 & \textbf{não} & \textbf{sim} & 0,029 & 1,27\\
+Própria & $(0{,}25;0;0{,}25)$, 0,04 & sim & não & 0,130 & 0,34\\\bottomrule
 \end{tabular}
-\captionof{table}{Corridas em Gazebo, 3 voltas, $\dot\alpha=\pi/2$. Erro de posição total; erro de orientação $<0{,}03^\circ$ em todas. $^\ast$C3 parou aos 0,98 s, valores até à paragem; o $|\dot q|$ \emph{medido} (0,73) fica abaixo de $QDOT\_MAX$ porque o controlador suaviza, mas o $|\dot q|$ \emph{comandado} ultrapassou 0,8 e disparou a paragem.}
+\captionof{table}{Verificação da Parte A. A C3 passa junto ao eixo da base (singularidade de ombro): $\sigma$ começa em 0,084 e desce a 0,029, e há pontos sem solução dentro das gamas.}
 \end{center}
-\begin{center}
-\includegraphics[width=0.92\linewidth]{images/lw3_C1_closed.png}\\
-\captionof{figure}{C1, malha fechada. O círculo real (laranja) assenta sobre o desejado; erro de posição $\sim$3 mm, $\sigma(J)\approx0{,}13$ e $|\dot q|$ bem abaixo do limite.}
-\end{center}
+\textbf{Circunferência própria.} Centro $(0{,}25;\,0;\,0{,}25)$ m, raio 0,04 m: na zona frontal, longe da base, sempre com solução e sem mudança de configuração, com o mesmo $\sigma$ da C1 e menos velocidade de junta (raio menor $\Rightarrow$ $|\mathbf v_d|=r\dot\alpha$ menor).
 
-\subsection{E — Análise}
-\textbf{Malha aberta vs. fechada (C1).} A fechada tem erro médio de 3,3 mm contra 15,3 mm da aberta — cerca de $5\times$ menor —, com $\sigma(J)$ e $|\dot q|$ praticamente iguais. A diferença não vem da cinemática nem de singularidades, vem só da realimentação: a aberta deixa a deriva acumular (o círculo real sai deslocado e mais pequeno), a fechada corrige-a a cada passo. A C2 repete o padrão: 3,4 mm (fechada) contra 14,5 mm (aberta).
-\begin{center}
-\includegraphics[width=0.92\linewidth]{images/lw3_C1_open.png}\\
-\captionof{figure}{C1, malha aberta: o círculo real (laranja) escorrega para fora do desejado e o erro oscila até $\sim$24 mm.}
-\end{center}
+\subsection{Parte B — Jacobiano, leis de controlo e nó}
+\textbf{Método de obtenção de $J$.} Jacobiano geométrico (aula VI): todas as juntas são de rotação e, com os referenciais da LW1 (\source{forward\_kinematics(q, all\_frames=True)}),
+\begin{equation}
+J_i=\begin{bmatrix}\hat z_{i-1}\times(\mathbf o_6-\mathbf o_{i-1})\\ \hat z_{i-1}\end{bmatrix},\qquad i=1,\dots,6,
+\end{equation}
+com $\hat z_{i-1}$ e $\mathbf o_{i-1}$ o eixo e a origem do referencial $\{i-1\}$, em $\{0\}$. \textbf{Verificação:} contra o Jacobiano numérico por diferenças centradas da FK (posição; rotação pelo vetor de rotação de $R(q+\delta)R(q-\delta)^\top$), em 10 configurações aleatórias: erro máximo $2{,}7\times10^{-10}$. As leis (2) e (3) são $\dot\Theta=J^{-1}V_d$ e $\dot\Theta=J^{-1}(V_d+K_p\,\mathbf e)$, com $\mathbf e=$\source{pose\_error} (fornecida), resolvidas com \source{np.linalg.solve} sem formar a inversa (aula VII: $\dot q=J^{-1}\xi$); verificou-se $\|J\dot\Theta-V_d\|$ e $\|J\dot\Theta-(V_d+K_p\mathbf e)\|<2\times10^{-16}$.
 
-\textbf{Singularidade (C3).} Com o centro perto da base, seguir a circunferência exigiria velocidades de junta muito grandes; o $J^{-1}$ amplifica-as à medida que $\sigma(J)$ desce. Aqui $\sigma(J)$ é o menor valor singular de $J$, a medida de manipulabilidade: $\sigma_{\min}^{-1}$ majora a amplificação $\lVert\Delta\dot{\mathbf q}\rVert/\lVert\Delta\boldsymbol\xi\rVert$, pelo que é o indicador natural de proximidade à singularidade ($\sigma(J)\to0$ equivale a $J$ com posto deficiente). O nó detetou que a velocidade comandada passaria $QDOT\_MAX$ e parou em \source{too\_fast} aos 0,98 s, antes de forçar o braço — a proteção a funcionar.
-\begin{center}
-\includegraphics[width=0.92\linewidth]{images/lw3_C3_closed.png}\\
-\captionof{figure}{C3, malha fechada: só um arco curto antes de a paragem \source{too\_fast} disparar.}
-\end{center}
-
-\textbf{E.2 — efeito de $K_p$ e $DT$.} A dinâmica discreta do erro em malha fechada é $e_{k+1}\approx(1-K_pDT)\,e_k$, estável se $|1-K_pDT|<1$, isto é $0<K_pDT<2$. Simulando a própria lei ($\dot{\mathbf q}=J^{-1}(V_d+K_p\mathbf e)$ integrada sobre a C1, 3 voltas, sem o atraso do controlador real) confirma-se a fronteira e o compromisso:
+\textbf{Nó.} \source{VelocityNode} segue a Parte B: resolve a IK do ponto inicial mais próximo da configuração atual e envia-o (\source{moving\_to\_start}; \source{unreachable} se não houver solução); com todas as juntas a menos de $10^{-2}$ rad passa a \source{running}; em cada $\Delta t$ publica $T_d$, para em \source{singular} se $\sigma(J)<\sigma_{\min}$, calcula $\dot\Theta_k$, para em \source{too\_fast} se algum $|\dot q_i|>\dot q_{\max}$ e, senão, envia $\Theta_k+\Delta t\,\dot\Theta_k$ a atingir em $\Delta t$; após as voltas, \source{done}. O alvo inicial só é enviado depois de o controlador subscrever o tópico (enviado no primeiro \source{/joint\_states} perdia-se) e é reenviado se não for atingido.
 \begin{center}\small
-\begin{tabular}{@{}lrrrrrr@{}}\toprule
-$K_p$ (com $DT=0{,}02$) & 1 & 5 & 25 & 50 & 100 & 120\\
-$K_pDT$ & 0,02 & 0,10 & 0,50 & 1,00 & 2,00 & 2,40\\
-Erro médio [mm] & 0,67 & 0,23 & 0,05 & 0,02 & 0,02 & 374,5\\\bottomrule
+\begin{tabular}{@{}lll@{}}\toprule
+Constante & Valor & Justificação\\\midrule
+\source{DT} & 0,1 s & No robô os ângulos chegam a 10 Hz; com $\Delta t$ menor o nó reutiliza ângulos velhos (secção D).\\
+\source{KP} & 10 s$^{-1}$ & $K_p\Delta t=1<2$ (estável, E.2); compensa o atraso de $\sim$0,2 s do robô.\\
+\source{QDOT\_MAX} & 1,5 rad/s & Acima do que C1/própria pedem; abaixo do limite do modo reduzido (180$^\circ$/s).\\
+\source{SIGMA\_MIN} & 0,08 & Abaixo de $\sigma\approx0{,}13$ (C1, C2, própria); acima dos 0,084 do início da C3.\\\bottomrule
 \end{tabular}
-\captionof{table}{Varrimento de $K_p$ a $DT$ fixo. O erro de atraso decresce $\sim1/K_p$; ao ultrapassar $K_pDT=2$ (em $K_p\approx120$) o erro salta várias ordens de grandeza: instabilidade.}
+\captionof{table}{Constantes do grupo (Tabela 2 da ficha), as mesmas no Gazebo e no robô.}\label{tab:lw3const}
 \end{center}
-Com $DT=0{,}02$ fixo, aumentar $K_p$ reduz o erro de atraso (o erro de regime de um alvo em movimento escala $\sim1/K_p$), de $0{,}67$ mm em $K_p=1$ até $\sim0{,}02$ mm em $K_p=50$; ao cruzar $K_pDT=2$ o erro explode ($0{,}02\to374{,}5$ mm). Com $K_p=5$ fixo, aumentar $DT$ sobe o erro ($0{,}23$ mm a $DT=0{,}02$; $7{,}7$ mm a $DT=0{,}4$, já em $K_pDT=2$) e cruza a mesma fronteira em $DT\approx0{,}4$--$0{,}5$ s. A escolha do grupo, $K_p=5$ e $DT=0{,}02$, dá $K_pDT=0{,}10$, bem dentro da zona estável, com constante de tempo $1/K_p=0{,}2$ s. Os valores absolutos deste modelo idealizado são menores que no Gazebo (onde o atraso do controlador dá $\sim3$ mm na C1); a simulação fixa a região estável e a tendência, não a magnitude.
 
-\textbf{Braço real.} \textbf{[a preencher: repetir C1 (aberta e fechada) no braço, sufixo \source{\_real}, e comparar com o Gazebo.]}
+\subsection{Parte C — Ferramentas de medição e verificação em simulação}
+Pacote próprio \source{lite6\_vel\_tools}, fora do \source{lite6\_velocity}. \source{measure} regista cada execução durante \source{running}: a pose medida — tf \source{link\_base}$\to$\source{link\_eef} no Gazebo, \source{/ufactory/robot\_states} no robô (retirando o \emph{offset} de TCP que o controlador reporta, para obter \source{link\_eef}) —, com o carimbo de tempo da própria pose, a nossa FK dos mesmos ângulos (para comparação), as velocidades de junta medidas e $\sigma(J)$. \source{metrics} calcula, a partir dos registos brutos, as métricas da Tabela 3: $e_r$, $e_z$, $e_\theta$ e $e_s=\|\mathbf p(t)-\mathbf p_d(t)\|$ com $\mathbf p_d$ no mesmo instante. \source{run\_gazebo\_lw3.sh} executa todas as corridas de Gazebo.
+\begin{center}
+\includegraphics[width=\linewidth,height=0.25\textheight,keepaspectratio]{images/lw3_C1_gazebo.png}\\
+\captionof{figure}{Gazebo, C1, malha fechada, 3 voltas: trajetória vista de cima, $e_r$, $e_z$, $e_s$, $e_\theta$, as seis $\dot q_i$, a maior $|\dot q_i|$ e $\sigma(J)$.}
+\end{center}
+\textbf{C.2.} C1: máx $|e_r|=0{,}73$ mm, $|e_z|=0{,}71$ mm, $e_\theta=0{,}028$$^\circ$, $e_s=8{,}78$ mm; própria: 0,61 mm, 0,71 mm, 0,009$^\circ$, 5,93 mm; ambas \source{done}, $|\dot q|\le0{,}52$ rad/s. O $e_s$ varia dentro de cada período: o controlador atinge cada alvo $\Theta_k+\Delta t\dot\Theta_k$ ao fim de $\Delta t$ e quase pára antes do seguinte. \textbf{C.3.} C3: pára em \source{singular} aos 0,5 s ($\sigma=0{,}078$), maior $|\dot q|$ medida 1,30 rad/s ($<\dot q_{\max}$).
 
-\textbf{Vídeo.} \textbf{[a preencher: \href{\repo/lw3/lw3_vel_real.mp4}{execução no braço}, $\sim$60 s.]}
+\subsection{Parte D — Validação no robô}
+Modo reduzido ativo (limite de junta 180$^\circ$/s $>\dot q_{\max}$), uma pessoa na paragem de emergência, \source{lab real 192.168.1.182 report\_type:=dev}; pose medida pelo controlador. Três observações determinaram as constantes:
+\begin{itemize}\itemsep0pt
+\item \textbf{Ritmo dos ângulos.} \source{/joint\_states} chega a 10 Hz no robô (652 Hz no Gazebo). Com $\Delta t=0{,}02$ s o nó reutilizava os mesmos ângulos 5 vezes e o braço avançava a $\sim$1/5 da velocidade (0,05 em vez de 0,43 rad/s); o erro crescia até \source{too\_fast}. Com $\Delta t=0{,}1$ s o alvo acompanha cada nova medição.
+\item \textbf{Atraso.} Os ângulos medidos chegam $\sim$0,2 s atrasados; o braço fica atrás da referência e corta por dentro do círculo. Com $K_p=8$ o $e_r$ médio era $-2{,}5$ mm; com $K_p=10$, $-0{,}7$ mm.
+\item \textbf{Modelo.} Com o braço parado, a pose do controlador e a nossa FK diferem 2,8 mm e 0,32$^\circ$ (o mesmo que a LW2 encontrou na P2.5): o controlador usa o modelo calibrado do braço, a FK os parâmetros nominais. A lei (3) realimenta a nossa FK, logo não corrige esta diferença: na C1, $e_r$ máximo 1,66 mm pela FK, 3,84 mm pelo controlador.
+\end{itemize}
+\textbf{Incidente na C3.} Com um conjunto anterior de constantes ($\Delta t=0{,}2$, $K_p=5$, $\dot q_{\max}=1{,}5$, $\sigma_{\min}=0{,}05$) o braço seguiu a C3 durante 1,4 s em direção à base ($\sigma$ até 0,056, $|\dot q|$ medida 1,14 rad/s) antes de \source{too\_fast}, tocou em si próprio e o controlador deu o erro C22 (\emph{self-collision}). O Gazebo não verifica auto-colisões. Daí $\sigma_{\min}=0{,}08$: a C3 pára logo no início, longe da base.
+\begin{center}\small
+\begin{tabular}{@{}llcccccl@{}}\toprule
+Corrida & Lei & $|e_r|$ & $|e_z|$ & $e_\theta$ & máx $|\dot q|$ & $\sigma_{\min}$ & Fim\\\midrule
+C1, 3 voltas & fechada & 3,84 & 1,67 & 0,49$^\circ$ & 0,35 & 0,130 & \source{done}\\
+Própria, 3 voltas & fechada & 3,76 & 1,90 & 0,72$^\circ$ & 0,35 & 0,131 & \source{done}\\
+C3 & fechada & — & 1,42 & 0,54$^\circ$ & 0,18 & 0,084 & \source{too\_fast} (1.º passo)\\\bottomrule
+\end{tabular}
+\captionof{table}{Robô (pose do controlador; erros em mm, velocidades em rad/s). Na C3 há uma só amostra: não se ajusta o círculo para $e_r$.}
+\end{center}
+\begin{center}
+\includegraphics[width=\linewidth,height=0.25\textheight,keepaspectratio]{images/lw3_C1_robo.png}\\
+\captionof{figure}{Robô, C1, malha fechada, 3 voltas. $e_r$ oscila $\pm$3,8 mm uma vez por volta, sempre nas mesmas zonas do círculo: a diferença de modelo, não ruído.}
+\end{center}
+
+\subsection{Requisitos de desempenho}
+\begin{center}\small
+\begin{tabular}{@{}llcc@{}}\toprule
+ID & Medido & Limiar & Alvo\\\midrule
+P3.1 & Gazebo C1: 0,73 / 0,71 mm / 0,028$^\circ$; própria: 0,61 / 0,71 mm / 0,009$^\circ$ & cumpre & cumpre\\
+P3.2 & Gazebo $e_s$: C1 8,78 mm; própria 5,93 mm & cumpre & só a própria\\
+P3.3 & Robô C1: 3,84 / 1,67 mm / 0,49$^\circ$ & cumpre & $e_z$, $e_\theta$\\
+P3.4 & C3 pára (\source{singular} / \source{too\_fast}); $|\dot q|$ medida 1,30 e 0,18 rad/s $<1{,}5$ & 2/2 & 2/2\\
+P3.5 & C1 e própria em \source{done}, Gazebo e robô & 4/4 & 4/4\\\bottomrule
+\end{tabular}
+\captionof{table}{Valores lidos dos registos entregues (\source{metrics}).}
+\end{center}
+
+\subsection{E.1 — Malha aberta vs. fechada}
+\begin{center}\small
+\begin{tabular}{@{}llccccc@{}}\toprule
+ & Lei & Volta 1 & 2 & 3 & 4 & 5\\\midrule
+Gazebo & fechada & 0,52 / $-$0,64 & 0,54 / $-$0,64 & 0,59 / $-$0,64 & 0,52 / $-$0,64 & 0,56 / $-$0,64\\
+Gazebo & aberta & $-$3,30 / $-$1,95 & $-$6,01 / $-$3,34 & $-$8,72 / $-$4,71 & $-$12,35 / $-$6,08 & $-$15,34 / $-$7,47\\
+Robô & fechada & $-$3,31 / $-$1,28 & $-$3,51 / $-$1,35 & $-$3,40 / $-$1,35 & $-$3,46 / $-$1,34 & $-$3,08 / $-$1,29\\
+Robô & aberta & $-$2,16 / $-$1,34 & $-$2,98 / $-$1,69 & $-$4,24 / $-$2,15 & $-$5,04 / $-$2,54 & $-$5,95 / $-$2,92\\\bottomrule
+\end{tabular}
+\captionof{table}{$e_r$ / $e_z$ (mm) no fim de cada volta de C1.}
+\end{center}
+Em malha fechada o erro fica constante de volta para volta: cada passo é corrigido por $K_p\mathbf e$, logo o erro não se acumula. Em malha aberta o nó só integra $V_d$: o erro de cada passo (a aproximação $\Theta_k+\Delta t\,J^{-1}V_d$ segue cordas, não o arco, e o controlador fica atrás) nunca é corrigido e soma-se — o círculo desce e encolhe volta após volta. No robô, sem realimentação, o atraso também não é recuperado: o braço anda a metade da velocidade (0,21 rad/s) e faz um círculo bem menor (máx $|e_r|=40$ mm a meio das voltas).
+
+\subsection{E.2 — Efeito de $K_p$ e $\Delta t$ (Gazebo, C1, malha fechada, 1 volta)}
+\begin{center}\small
+\begin{tabular}{@{}cccccccl@{}}\toprule
+$K_p$ & $\Delta t$ & $K_p\Delta t$ & máx $|e_r|$ & máx $|e_z|$ & máx $e_s$ & máx $|\dot q|$ & Fim\\\midrule
+2 & 0,02 & 0,04 & 4,45 & 0,97 & 7,65 & 0,46 & \source{done}\\
+2 & 0,1 & 0,2 & 1,64 & 0,97 & 8,10 & 0,45 & \source{done}\\
+2 & 0,3 & 0,6 & 9,52 & 2,00 & 23,45 & 0,49 & \source{done}\\
+10 & 0,02 & 0,2 & 0,25 & 0,65 & 2,62 & 0,52 & \source{done}\\
+\textbf{10} & \textbf{0,1} & \textbf{1,0} & \textbf{0,65} & \textbf{0,70} & \textbf{6,67} & \textbf{0,52} & \source{done}\\
+10 & 0,3 & 3,0 & 26,92 & 1,36 & 70,71 & 1,31 & \source{too\_fast} (instável)\\
+25 & 0,02 & 0,5 & 0,14 & 0,64 & 1,86 & 0,52 & \source{done}\\
+25 & 0,1 & 2,5 & 4,41 & 0,68 & 12,15 & 1,39 & \source{too\_fast} (instável)\\
+25 & 0,3 & 7,5 & — & 0,55 & 21,32 & — & \source{too\_fast} (instável, 1.º passo)\\\bottomrule
+\end{tabular}
+\captionof{table}{Erros em mm, velocidades em rad/s; a negrito, as constantes escolhidas.}
+\end{center}
+O erro evolui como $e_{k+1}\approx(1-K_p\Delta t)\,e_k$, estável se $K_p\Delta t<2$. Os três pares instáveis são exatamente os de $K_p\Delta t>2$: o erro troca de sinal e cresce até a velocidade pedida passar $\dot q_{\max}$. Dentro da zona estável, mais $K_p$ reduz o erro (a correção é mais rápida) e mais $\Delta t$ aumenta-o (passos e alvos mais grossos). No Gazebo, $(K_p,\Delta t)=(10;\,0{,}02)$ ou $(25;\,0{,}02)$ seguiriam melhor; mas no robô os ângulos chegam a 10 Hz, o que impõe $\Delta t=0{,}1$ s, e aí $K_p=10$ é o maior valor testado ainda estável, com margem ($K_p\Delta t=1$) e cumpre P3.1–P3.3.
+
+\subsection{E.3 — Seguir a cinemática inversa em cada período}
+\source{ik\_follow} é o mesmo nó com o passo de controlo trocado: envia a solução de \source{select\_solution} para $T_d(t_k)$, a atingir em $\Delta t$.
+\begin{center}\small
+\begin{tabular}{@{}lccccc@{}}\toprule
+C1, 3 voltas, Gazebo & máx $|e_r|$ & máx $|e_z|$ & $e_\theta$ & máx $e_s$ & máx $|\dot q|$\\\midrule
+Malha fechada (lei 3) & 0,73 & 0,71 & 0,028$^\circ$ & 8,78 & 0,52\\
+Cinemática inversa & 0,27 & 0,64 & 0,017$^\circ$ & 8,38 & 0,44\\\bottomrule
+\end{tabular}
+\captionof{table}{Mesmo $\Delta t$; erros em mm, velocidades em rad/s.}
+\end{center}
+As trajetórias coincidem: cada alvo da IK é uma pose exata do círculo, por isso $e_r$ é menor; mas o alvo de $t_k$ só é atingido em $t_k+\Delta t$ (atraso de um período), enquanto a lei (3) antecipa com $V_d$. As $\dot q_i$ têm a mesma forma. Na C1 a solução mais próxima é sempre da mesma configuração. Se a selecionada mudasse de configuração (outro ramo de cotovelo ou o punho invertido, $q_4,q_6\pm\pi$, $q_5\to-q_5$), as juntas teriam de rodar até $\pi$ num só período ($\sim\pi/0{,}1\approx31$ rad/s): a ferramenta para em \source{too\_fast}; sem essa guarda, o braço deixaria a circunferência a varrer as poses intermédias. A lei de velocidade nunca muda de configuração, porque integra $\dot\Theta$ continuamente: perto de uma singularidade isso aparece como $|\dot q|$ a crescer (C3), não como um salto.
+
+\textbf{Vídeo.} \href{\repo/lw3/lw3_vel_real.mp4}{Execução no robô} (máx. 60 s): primeiro a C1 em malha fechada — a ferramenta, vertical, descreve a circunferência de 5 cm de raio a 20 cm de altura, volta após volta no mesmo sítio —; depois a malha aberta — o círculo fica mais pequeno e desloca-se a cada volta.
