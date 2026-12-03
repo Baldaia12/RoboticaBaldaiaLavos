@@ -4,8 +4,11 @@ This is the Part C tool: it is a package of its own (``lite6_vel_tools``), it
 does NOT touch ``lite6_velocity``, and it only listens. While ``vel_node`` moves
 the arm along the circle, this node records, for every ``/joint_states`` sample:
 
-    * the ACTUAL pose of the end-effector, from your Labwork 1 forward
-      kinematics applied to the measured joint angles;
+    * the ACTUAL pose of the end-effector, as the handout asks (Part C): the
+      pose reported by the controller (``/ufactory/robot_states``) on the
+      robot, the tf ``link_base -> link_eef`` in Gazebo; the Labwork 1 forward
+      kinematics of the measured angles is used only if neither is available,
+      and is also stored next to it for comparison;
     * the DESIRED pose, taken from ``/lite6_vel/reference`` (what ``vel_node``
       publishes);
     * the tracking error between the two, split into a horizontal (in-plane)
@@ -60,6 +63,15 @@ try:
 except ImportError:         # lets the file be imported/byte-compiled without ROS
     rclpy = None
     Node = object
+try:
+    import tf2_ros                      # pose in Gazebo (Part C)
+    from rclpy.time import Time
+except ImportError:
+    tf2_ros = None
+try:
+    from xarm_msgs.msg import RobotMsg  # pose reported by the controller (robot)
+except ImportError:
+    RobotMsg = None
 
 TERMINAL = ('done', 'singular', 'too_fast', 'unreachable')
 
@@ -77,6 +89,18 @@ def quat_to_matrix(x, y, z, w):
     ])
 
 
+def rpy_to_matrix(roll, pitch, yaw):
+    """R = Rz(yaw) Ry(pitch) Rx(roll): X-Y-Z fixed angles, as the controller reports them."""
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    return np.array([
+        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+        [-sp,     cp * sr,                cp * cr],
+    ])
+
+
 class MeasureNode(Node):
     """Listens to vel_node and records the tracking error along the circle."""
 
@@ -84,10 +108,17 @@ class MeasureNode(Node):
         super().__init__('vel_measure')
         self.declare_parameter('out', '')           # base name of the output files
         self.declare_parameter('autostop', True)    # stop when the run ends
+        # where the actual pose comes from: auto = robot_states if it arrives
+        # (robot), else tf (Gazebo), else forward kinematics
+        self.declare_parameter('source', 'auto')    # auto | robot_states | tf | fk
 
         out = str(self.get_parameter('out').value)
         self.base = out or 'lite6_vel_' + datetime.now().strftime('%Y%m%d_%H%M%S')
         self.autostop = bool(self.get_parameter('autostop').value)
+        self.source = str(self.get_parameter('source').value)
+        self.ctrl_T = None          # latest pose reported by the controller
+        self.ctrl_t = None
+        self.src_logged = False
 
         # --- state ---------------------------------------------------------
         self.T_ref = None           # latest desired pose (4, 4), from /reference
@@ -102,6 +133,12 @@ class MeasureNode(Node):
         self.create_subscription(JointState, '/joint_states', self.on_joint, 10)
         self.create_subscription(PoseStamped, '/lite6_vel/reference', self.on_ref, 10)
         self.create_subscription(String, '/lite6_vel/status', self.on_status, latched)
+        self.tf_buffer = None
+        if tf2_ros is not None and self.source in ('auto', 'tf'):
+            self.tf_buffer = tf2_ros.Buffer()
+            self.tf_listener = tf2_ros.TransformListener(self.tf_buffer, self)
+        if RobotMsg is not None and self.source in ('auto', 'robot_states'):
+            self.create_subscription(RobotMsg, '/ufactory/robot_states', self.on_robot_states, 10)
 
         self.get_logger().info(
             f"measuring; files will be '{self.base}.csv' (+ .png) in {os.getcwd()}")
@@ -117,6 +154,56 @@ class MeasureNode(Node):
         T[:3, :3] = quat_to_matrix(o.x, o.y, o.z, o.w)
         T[:3, 3] = [p.x, p.y, p.z]
         self.T_ref = T
+
+    def on_robot_states(self, msg):
+        """Pose of link_eef from the pose reported by the controller.
+
+        The controller reports the TCP: [x, y, z, roll, pitch, yaw], with the
+        TCP offset it applies in msg.offset (same units). link_eef = TCP *
+        inverse(offset), so a tool configured on the robot does not bias the
+        metrics. Units are read from the values (mm or m, deg or rad).
+        """
+        pose = [float(v) for v in msg.pose]
+        if len(pose) < 6:
+            return
+        xyz, rpy = np.array(pose[:3]), np.array(pose[3:6])
+        scale = 1e-3 if np.max(np.abs(xyz)) > 2.0 else 1.0          # mm -> m
+        deg = np.max(np.abs(rpy)) > 2 * math.pi + 0.1                 # deg -> rad
+        if deg:
+            rpy = np.radians(rpy)
+        T = np.eye(4)
+        T[:3, :3] = rpy_to_matrix(*rpy)
+        T[:3, 3] = xyz * scale
+        off = [float(v) for v in getattr(msg, 'offset', [])]
+        if len(off) >= 6:
+            oxyz, orpy = np.array(off[:3]) * scale, np.array(off[3:6])
+            if deg:
+                orpy = np.radians(orpy)
+            T_off = np.eye(4)
+            T_off[:3, :3] = rpy_to_matrix(*orpy)
+            T_off[:3, 3] = oxyz
+            T = T @ np.linalg.inv(T_off)
+            if not getattr(self, 'off_logged', False):
+                self.get_logger().info(f'controller TCP offset {off} (removed to get link_eef)')
+                self.off_logged = True
+        self.ctrl_T, self.ctrl_t = T, self.clock_s()
+
+    def actual_pose(self, T_fk):
+        """The measured pose of link_eef in link_base, and where it came from."""
+        if (self.source in ('auto', 'robot_states') and self.ctrl_T is not None
+                and self.clock_s() - self.ctrl_t < 0.5):
+            return self.ctrl_T, 'robot_states'
+        if self.tf_buffer is not None and self.source in ('auto', 'tf'):
+            try:
+                tr = self.tf_buffer.lookup_transform(BASE_FRAME, 'link_eef', Time())
+                T = np.eye(4)
+                o, p = tr.transform.rotation, tr.transform.translation
+                T[:3, :3] = quat_to_matrix(o.x, o.y, o.z, o.w)
+                T[:3, 3] = [p.x, p.y, p.z]
+                return T, 'tf'
+            except Exception:
+                pass
+        return T_fk, 'fk'
 
     def on_status(self, msg):
         """Start recording on 'running'; finish on a terminal status.
@@ -158,7 +245,11 @@ class MeasureNode(Node):
             qd = np.zeros(6)
         self.prev = (t, q)
 
-        T_act = forward_kinematics(q)               # actual pose, your LW1 FK
+        T_fk = forward_kinematics(q)                # LW1 FK of the measured angles
+        T_act, src = self.actual_pose(T_fk)         # robot_states / tf / fk
+        if not self.src_logged:
+            self.get_logger().info(f'actual pose taken from: {src}')
+            self.src_logged = True
         e = pose_error(T_act, self.T_ref)           # [p_d - p_act ; rotvec], in {0}
         e_xy = float(math.hypot(e[0], e[1]))        # horizontal (in-plane) error
         e_z = float(e[2])                           # vertical error
@@ -173,6 +264,7 @@ class MeasureNode(Node):
             e_pos=e_pos, e_xy=e_xy, e_z=e_z, e_ang=e_ang, sigma=sigma,
             qd_max=float(np.max(np.abs(qd))),
             q=q.tolist(), qd=qd.tolist(),
+            src=src, fk_x=float(T_fk[0, 3]), fk_y=float(T_fk[1, 3]), fk_z=float(T_fk[2, 3]),
         ))
 
     # -----------------------------------------------------------------------
@@ -185,25 +277,55 @@ class MeasureNode(Node):
         if not self.rows:
             self.get_logger().warn('no samples recorded (did vel_node reach "running"?)')
         else:
+            self.compute_handout_metrics()
             self.write_csv()
             self.write_plots(status)
             self.print_summary(status)
         if self.autostop and rclpy is not None and rclpy.ok():
             rclpy.shutdown()                        # ends spin() in main()
 
+    def compute_handout_metrics(self):
+        """Add the Table-3 errors er (radial) and ez (height) to every sample.
+
+        The desired points p_d lie on the circle, so the centre and radius are
+        recovered by an algebraic (Kasa) fit of the reference (ref_x, ref_y);
+        the height is the mean ref_z. No parameters needed, works for any
+        circle (named or the group's own).
+            er = sqrt((x-cx)^2 + (y-cy)^2) - r      ez = z - cz
+        (es = tracking error and e_theta = orientation error are already stored
+        as e_pos and e_ang.)
+        """
+        ref = np.array([[r['ref_x'], r['ref_y']] for r in self.rows])
+        cz = float(np.mean([r['ref_z'] for r in self.rows]))
+        if len(ref) >= 3:
+            A = np.column_stack([2.0 * ref[:, 0], 2.0 * ref[:, 1], np.ones(len(ref))])
+            bb = ref[:, 0] ** 2 + ref[:, 1] ** 2
+            sol, *_ = np.linalg.lstsq(A, bb, rcond=None)
+            cx, cy = float(sol[0]), float(sol[1])
+            radius = math.sqrt(max(sol[2] + cx * cx + cy * cy, 0.0))
+        else:                                       # too few points to fit
+            cx = cy = radius = float('nan')
+        self.circle = (cx, cy, cz, radius)
+        for r in self.rows:
+            r['er'] = math.hypot(r['act_x'] - cx, r['act_y'] - cy) - radius
+            r['ez'] = r['act_z'] - cz
+
     def write_csv(self):
         path = self.base + '.csv'
         cols = ['t', 'ref_x', 'ref_y', 'ref_z', 'act_x', 'act_y', 'act_z',
-                'e_pos', 'e_xy', 'e_z', 'e_ang', 'sigma', 'qd_max'] \
-            + [f'q{i + 1}' for i in range(6)] + [f'qd{i + 1}' for i in range(6)]
+                'er', 'ez', 'e_pos', 'e_xy', 'e_z', 'e_ang', 'sigma', 'qd_max'] \
+            + [f'q{i + 1}' for i in range(6)] + [f'qd{i + 1}' for i in range(6)] \
+            + ['src', 'fk_x', 'fk_y', 'fk_z']
         with open(path, 'w', newline='') as f:
             w = csv.writer(f)
             w.writerow(cols)
             for r in self.rows:
                 w.writerow([r['t'], r['ref_x'], r['ref_y'], r['ref_z'],
                             r['act_x'], r['act_y'], r['act_z'],
+                            r['er'], r['ez'],
                             r['e_pos'], r['e_xy'], r['e_z'], r['e_ang'],
-                            r['sigma'], r['qd_max'], *r['q'], *r['qd']])
+                            r['sigma'], r['qd_max'], *r['q'], *r['qd'],
+                            r['src'], r['fk_x'], r['fk_y'], r['fk_z']])
         self.get_logger().info(f'wrote {path} ({len(self.rows)} rows)')
 
     def write_plots(self, status):
@@ -227,16 +349,16 @@ class MeasureNode(Node):
         ax[0, 0].set_title('path in x-y'); ax[0, 0].set_xlabel('x [m]')
         ax[0, 0].set_ylabel('y [m]'); ax[0, 0].axis('equal'); ax[0, 0].legend()
 
-        # position error over time
-        ax[0, 1].plot(t, get('e_pos') * 1e3, label='|e| total')
-        ax[0, 1].plot(t, get('e_xy') * 1e3, label='in-plane')
-        ax[0, 1].plot(t, np.abs(get('e_z')) * 1e3, label='|z|')
-        ax[0, 1].set_title('position error'); ax[0, 1].set_xlabel('t [s]')
+        # handout errors (Table 3): er radial, ez height, es tracking
+        ax[0, 1].plot(t, get('er') * 1e3, label='er (radial)')
+        ax[0, 1].plot(t, np.abs(get('ez')) * 1e3, label='|ez| (height)')
+        ax[0, 1].plot(t, get('e_pos') * 1e3, label='es (tracking)')
+        ax[0, 1].set_title('errors er / ez / es'); ax[0, 1].set_xlabel('t [s]')
         ax[0, 1].set_ylabel('error [mm]'); ax[0, 1].legend()
 
-        # orientation error over time
+        # orientation error over time (e_theta)
         ax[0, 2].plot(t, np.degrees(get('e_ang')))
-        ax[0, 2].set_title('orientation error'); ax[0, 2].set_xlabel('t [s]')
+        ax[0, 2].set_title('orientation error e_theta'); ax[0, 2].set_xlabel('t [s]')
         ax[0, 2].set_ylabel('error [deg]')
 
         # joint speeds, with the limit
@@ -265,14 +387,17 @@ class MeasureNode(Node):
         self.get_logger().info(f'wrote {path}')
 
     def print_summary(self, status):
-        e_pos = np.array([r['e_pos'] for r in self.rows])
+        er = np.array([r['er'] for r in self.rows])
+        ez = np.array([r['ez'] for r in self.rows])
+        es = np.array([r['e_pos'] for r in self.rows])
         e_ang = np.array([r['e_ang'] for r in self.rows])
         sigma = np.array([r['sigma'] for r in self.rows])
         qd_max = np.array([r['qd_max'] for r in self.rows])
         self.get_logger().info(
-            f"summary ({status}, {len(self.rows)} samples): "
-            f"pos err mean {e_pos.mean() * 1e3:.2f} mm, max {e_pos.max() * 1e3:.2f} mm; "
-            f"ori err max {math.degrees(e_ang.max()):.2f} deg; "
+            f"summary ({status}, {len(self.rows)} samples, pose from "
+            f"{sorted(set(r['src'] for r in self.rows))}), Table-3 maxima: "
+            f"|er| {np.abs(er).max() * 1e3:.2f} mm, |ez| {np.abs(ez).max() * 1e3:.2f} mm, "
+            f"e_theta {math.degrees(e_ang.max()):.3f} deg, es {es.max() * 1e3:.2f} mm; "
             f"min sigma(J) {sigma.min():.3f}; max |qdot| {qd_max.max():.3f} rad/s")
 
 

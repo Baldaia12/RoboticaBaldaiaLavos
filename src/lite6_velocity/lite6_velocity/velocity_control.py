@@ -70,25 +70,30 @@ BASE_FRAME = 'link_base'
 TRAJECTORY_TOPIC = '/lite6_traj_controller/joint_trajectory'
 
 # --- chosen by the group (Part B, analysis E.2) -------------------------------
-# Values backed by sampling C1, C2 and C3 (361 points each): on C1/C2 the
-# smallest singular value of J stays ~0.13 and the joint speed needed stays
-# ~0.43 rad/s; C3 passes near the base singularity (sigma down to ~0.03, joint
-# speed up to ~1.27 rad/s and points with no in-range solution).
-# DT = 0.02 s (50 Hz): the circle (alpha_dot = pi/2) lasts 4 s per lap, so a lap
-#   is 200 control steps - smooth, and well within what the controller accepts.
-# KP = 5.0 1/s: closed-loop error decays as e_{k+1} ~ (1 - KP*DT) e_k; with
-#   DT = 0.02, KP*DT = 0.1 << 2, so the loop is stable and well damped, and the
-#   error time constant 1/KP = 0.2 s corrects drift in a few steps. (E.2 sweeps
-#   KP and DT and confirms the stable region.)
-# QDOT_MAX = 0.8 rad/s: ~1.9x the 0.43 rad/s that C1/C2 need (they run), well
-#   below the 1.27 rad/s of C3 (it trips 'too_fast'). Keep it below the robot's
-#   reduced-mode joint speed limit; lower it if that limit is under 0.8 rad/s.
-# SIGMA_MIN = 0.05: below the ~0.13 seen on C1/C2 (they run) and above the ~0.03
-#   reached on C3, so C3 trips 'singular' before the Jacobian becomes unusable.
-KP = 5.0                # 1/s   gain of the closed loop
-DT = 0.02               # s     control period
-QDOT_MAX = 0.8          # rad/s largest joint velocity the node may command
-SIGMA_MIN = 0.05        # smallest singular value of J below which the node stops
+# One set for Gazebo and for the robot.
+# Sampling C1, C2 and C3 (361 points each): on C1/C2/own circle the smallest
+# singular value of J stays ~0.13 and the joint speed needed ~0.43 rad/s; C3
+# starts at sigma ~0.084 and falls towards the base singularity (~0.03).
+# DT = 0.1 s: on the robot /joint_states arrives at 10 Hz, and the target sent is
+#   (latest measured angles) + DT * qdot. With DT shorter than the measurement
+#   period the same stale angles are reused and the arm only covers a fraction
+#   of the commanded motion (measured: ~1/5 of the speed with DT = 0.02 s).
+#   DT = 0.1 s matches the measurement period; a lap is still 40 steps.
+# KP = 10 1/s: the error obeys e_{k+1} ~ (1 - KP*DT) e_k, stable for KP*DT < 2;
+#   KP*DT = 1.0. On the robot the measured angles lag ~0.2 s, which costs
+#   speed and makes the arm cut inside the circle; KP recovers it: on C1 the
+#   mean radial error went from -2.5 mm (KP = 8) to -0.7 mm (KP = 10).
+#   E.2 confirms the stable region in Gazebo.
+# QDOT_MAX = 1.5 rad/s: above what C1/C2/own circle command on the robot
+#   (~1.3 rad/s with the lag compensation; ~0.5 rad/s measured), below the
+#   robot's reduced-mode joint speed limit (180 deg/s = 3.14 rad/s).
+# SIGMA_MIN = 0.08: below the ~0.13 of C1/C2/own circle (they run) and above
+#   the ~0.084 at the start of C3, so C3 stops at once, far from the base. (With
+#   0.05 the robot followed C3 towards the base and hit itself, error C22.)
+KP = 10.0               # 1/s   gain of the closed loop
+DT = 0.1                # s     control period
+QDOT_MAX = 1.5          # rad/s largest joint velocity the node may command
+SIGMA_MIN = 0.08        # smallest singular value of J below which the node stops
 
 
 # =============================================================================

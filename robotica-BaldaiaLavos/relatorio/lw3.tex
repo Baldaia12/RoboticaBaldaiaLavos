@@ -61,7 +61,7 @@ Própria & aberta  & \source{done} & 8,81 & 14,40 & 0,131 & 0,34\\\bottomrule
 \captionof{figure}{C1, malha aberta: o círculo real (laranja) escorrega para fora do desejado e o erro oscila até $\sim$24 mm.}
 \end{center}
 
-\textbf{Singularidade (C3).} Com o centro perto da base, seguir a circunferência exigiria velocidades de junta muito grandes; o $J^{-1}$ amplifica-as à medida que $\sigma(J)$ desce. O nó detetou que a velocidade comandada passaria $QDOT\_MAX$ e parou em \source{too\_fast} aos 0,98 s, antes de forçar o braço — a proteção a funcionar.
+\textbf{Singularidade (C3).} Com o centro perto da base, seguir a circunferência exigiria velocidades de junta muito grandes; o $J^{-1}$ amplifica-as à medida que $\sigma(J)$ desce. Aqui $\sigma(J)$ é o menor valor singular de $J$, a medida de manipulabilidade: $\sigma_{\min}^{-1}$ majora a amplificação $\lVert\Delta\dot{\mathbf q}\rVert/\lVert\Delta\boldsymbol\xi\rVert$, pelo que é o indicador natural de proximidade à singularidade ($\sigma(J)\to0$ equivale a $J$ com posto deficiente). O nó detetou que a velocidade comandada passaria $QDOT\_MAX$ e parou em \source{too\_fast} aos 0,98 s, antes de forçar o braço — a proteção a funcionar.
 \begin{center}
 \includegraphics[width=0.92\linewidth]{images/lw3_C3_closed.png}\\
 \captionof{figure}{C3, malha fechada: só um arco curto antes de a paragem \source{too\_fast} disparar.}
