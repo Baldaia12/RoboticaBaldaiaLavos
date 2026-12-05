@@ -1,6 +1,6 @@
 # LW3 — controlo de velocidade do UFACTORY Lite 6 numa circunferência
 
-Grupo Baldaia–Lavos, PL2. A implementação avaliada é [`velocity_control.py`](../../src/lite6_velocity/lite6_velocity/velocity_control.py), no pacote **`lite6_velocity`** (o único ficheiro editado do pacote). Usa a cinemática direta da LW1 e a inversa da LW2. As ferramentas do grupo estão no pacote separado **`lite6_vel_tools`**. [Relatório LaTeX](../relatorio/main_lw3.tex).
+Grupo Baldaia–Lavos, PL2. A implementação avaliada é [`velocity_control.py`](../../src/lite6_velocity/lite6_velocity/velocity_control.py), no pacote **`lite6_velocity`** (o único ficheiro editado do pacote). Usa a cinemática direta da LW1 e a inversa da LW2. As ferramentas do grupo estão no pacote separado **`lite6_vel_tools`**. [Relatório conjunto](../relatorio/robotica.pdf) e [fonte LaTeX autónoma da LW3](../relatorio/main_lw3.tex).
 
 ## Método
 
@@ -9,7 +9,7 @@ Grupo Baldaia–Lavos, PL2. A implementação avaliada é [`velocity_control.py`
 - **Leis:** aberta `q̇ = J⁻¹ V_d`; fechada `q̇ = J⁻¹ (V_d + Kp·pose_error)`.
 - **Nó:** `moving_to_start → running → done`; paragens `singular` (σ(J) < σ_min), `too_fast` (|q̇ᵢ| > q̇_max), `unreachable`.
 
-**Constantes (as mesmas no Gazebo e no robô):** `KP = 10`, `DT = 0.1`, `QDOT_MAX = 1.5`, `SIGMA_MIN = 0.08`. `DT = 0.1` porque no robô `/joint_states` chega a 10 Hz; `KP = 10` compensa o atraso de ~0,2 s dos ângulos medidos; `SIGMA_MIN = 0.08` faz a C3 parar logo no início, longe da base.
+**Constantes (as mesmas no Gazebo e no robô):** `KP = 10`, `DT = 0.1`, `QDOT_MAX = 1.5`, `SIGMA_MIN = 0.08`. `DT = 0.1` porque no robô `/joint_states` chega a 10 Hz; `KP = 10` compensa o atraso de ~0,2 s dos ângulos medidos. `SIGMA_MIN = 0.08` fica ligeiramente abaixo do valor inicial da C3 (~0,084): no Gazebo a execução pára em `singular` quando σ desce abaixo de 0,08 e, no robô, pára em `too_fast` no primeiro passo.
 
 ## Ferramentas (`src/lite6_vel_tools`)
 
@@ -29,7 +29,7 @@ Grupo Baldaia–Lavos, PL2. A implementação avaliada é [`velocity_control.py`
 | `C1_closed5`, `C1_open5` (+ `_real`) | E.1: 5 voltas de C1 em cada lei, Gazebo e robô |
 | `E2_kp{2,10,25}_dt{0.02,0.1,0.3}` | E.2: 9 pares de `Kp`, `Δt` no Gazebo |
 | `E3_ik` | E.3: seguimento por cinemática inversa |
-| `lw3_vel_real.mp4` | Vídeo no robô (≤ 60 s): C1 em malha fechada e depois em malha aberta |
+| `lw3_vel_real.mp4` | Vídeo no robô (aprox. 64 s): C1 em malha fechada e depois em malha aberta |
 
 Cada CSV tem uma linha por amostra; cada PNG mostra a trajetória vista de cima, `er`/`ez`/`es`, `eθ`, as seis `q̇ᵢ`, a maior `|q̇ᵢ|` e σ(J).
 
