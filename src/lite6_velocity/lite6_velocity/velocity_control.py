@@ -87,8 +87,9 @@ TRAJECTORY_TOPIC = '/lite6_traj_controller/joint_trajectory'
 # QDOT_MAX = 1.5 rad/s: above what C1/C2/own circle command on the robot
 #   (~1.3 rad/s with the lag compensation; ~0.5 rad/s measured), below the
 #   robot's reduced-mode joint speed limit (180 deg/s = 3.14 rad/s).
-# SIGMA_MIN = 0.08: below the ~0.13 of C1/C2/own circle (they run) and above
-#   the ~0.084 at the start of C3, so C3 stops at once, far from the base. (With
+# SIGMA_MIN = 0.08: below the ~0.13 of C1/C2/own circle (they run) and just
+#   below the ~0.084 at the start of C3. In Gazebo C3 stops when sigma falls
+#   below 0.08; on the real robot it stops at the first step as too_fast. (With
 #   0.05 the robot followed C3 towards the base and hit itself, error C22.)
 KP = 10.0               # 1/s   gain of the closed loop
 DT = 0.1                # s     control period

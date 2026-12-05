@@ -36,7 +36,7 @@ Constante & Valor & Justificação\\\midrule
 \source{DT} & 0,1 s & No robô os ângulos chegam a 10 Hz; com $\Delta t$ menor o nó reutiliza ângulos velhos (secção D).\\
 \source{KP} & 10 s$^{-1}$ & $K_p\Delta t=1<2$ (estável, E.2); compensa o atraso de $\sim$0,2 s do robô.\\
 \source{QDOT\_MAX} & 1,5 rad/s & Acima do que C1/própria pedem; abaixo do limite do modo reduzido (180$^\circ$/s).\\
-\source{SIGMA\_MIN} & 0,08 & Abaixo de $\sigma\approx0{,}13$ (C1, C2, própria); acima dos 0,084 do início da C3.\\\bottomrule
+\source{SIGMA\_MIN} & 0,08 & Abaixo de $\sigma\approx0{,}13$ (C1, C2, própria) e ligeiramente abaixo dos 0,084 iniciais da C3.\\\bottomrule
 \end{tabular}
 \captionof{table}{Constantes do grupo (Tabela 2 da ficha), as mesmas no Gazebo e no robô.}\label{tab:lw3const}
 \end{center}
@@ -127,4 +127,4 @@ Cinemática inversa & 0,27 & 0,64 & 0,017$^\circ$ & 8,38 & 0,44\\\bottomrule
 \end{center}
 As trajetórias coincidem: cada alvo da IK é uma pose exata do círculo, por isso $e_r$ é menor; mas o alvo de $t_k$ só é atingido em $t_k+\Delta t$ (atraso de um período), enquanto a lei (3) antecipa com $V_d$. As $\dot q_i$ têm a mesma forma. Na C1 a solução mais próxima é sempre da mesma configuração. Se a selecionada mudasse de configuração (outro ramo de cotovelo ou o punho invertido, $q_4,q_6\pm\pi$, $q_5\to-q_5$), as juntas teriam de rodar até $\pi$ num só período ($\sim\pi/0{,}1\approx31$ rad/s): a ferramenta para em \source{too\_fast}; sem essa guarda, o braço deixaria a circunferência a varrer as poses intermédias. A lei de velocidade nunca muda de configuração, porque integra $\dot\Theta$ continuamente: perto de uma singularidade isso aparece como $|\dot q|$ a crescer (C3), não como um salto.
 
-\textbf{Vídeo.} \href{\repo/lw3/lw3_vel_real.mp4}{Execução no robô} (máx. 60 s): primeiro a C1 em malha fechada — a ferramenta, vertical, descreve a circunferência de 5 cm de raio a 20 cm de altura, volta após volta no mesmo sítio —; depois a malha aberta — o círculo fica mais pequeno e desloca-se a cada volta.
+\textbf{Vídeo.} \href{\repo/lw3/lw3_vel_real.mp4}{Execução no robô} (aprox. 64 s): primeiro a C1 em malha fechada — a ferramenta, vertical, descreve a circunferência de 5 cm de raio a 20 cm de altura, volta após volta no mesmo sítio —; depois a malha aberta — o círculo fica mais pequeno e desloca-se a cada volta.
