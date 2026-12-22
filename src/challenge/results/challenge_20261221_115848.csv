@@ -1,0 +1,5 @@
+utc,move,event,supply,cell,status,detail,code,sigma_min,qdot_max,position_error_m,q1,q2,q3,q4,q5,q6
+2026-12-21T11:58:48.522578+00:00,0,session_start,,,sim,config=/home/ros/dev_ws/install/lite6_challenge/share/lite6_challenge/config/challenge.yaml v_peak=0.08 v_contact=0.01 grasp=0.017 flight=0.07,,,,,,,,,,
+2026-12-21T11:58:48.626854+00:00,0,status,,,ready,,,,,,,,,,,
+2026-12-21T11:58:48.654825+00:00,0,announce,,,,"T-02: 54/54 poses resolved; minimum manipulability 0.026 of the best, at o1 grasp; CSV /home/ros/dev_ws/src/challenge/results/T02_survey_20261221_115848.csv",,,,,,,,,,
+2026-12-21T11:58:48.663767+00:00,0,status,,,shutdown,,,,,,,,,,,
