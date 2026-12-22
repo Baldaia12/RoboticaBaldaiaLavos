@@ -1,0 +1,132 @@
+# Configuração do desafio final (jogo do galo).  Todos os valores ajustáveis
+# na sessão de validação estão aqui (enunciado 8.2, regra 5): nada disto é
+# constante no código.  Unidades: metros, segundos, radianos.
+target: sim
+
+frames:
+  # Registo do tabuleiro (FR-02, T-01), pontos em link_base (metros).
+  # Duas formas aceites:
+  #   origin / x_point / y_point: centro b2, ponto em +x (afastando do robô) e
+  #     ponto em +y (à esquerda do robô);
+  #   reference_points: >= 3 pontos tocados com coordenadas conhecidas no
+  #     referencial do tabuleiro (ajuste rígido por mínimos quadrados).
+  # check_points: os quatro cruzamentos interiores tocados (T-01), que NÃO
+  # entram no ajuste.  Medir com: ros2 run lite6_challenge touch
+  sim:
+    calibrated: true
+    origin: [0.240, 0.000, -0.006]
+    x_point: [0.300, 0.000, -0.006]
+    y_point: [0.240, 0.060, -0.006]
+  real:
+    calibrated: false
+    # Pontas exteriores das linhas da grelha (topo das linhas, z = 0.004):
+    reference_points:
+      - {board: [-0.090, 0.030, 0.004], base: [0.0, 0.0, 0.0]}
+      - {board: [0.090, 0.030, 0.004], base: [0.0, 0.0, 0.0]}
+      - {board: [-0.090, -0.030, 0.004], base: [0.0, 0.0, 0.0]}
+    check_points: {}
+    #  a1/b2: [x, y, z]
+    #  b1/c2: [x, y, z]
+    #  a2/b3: [x, y, z]
+    #  b2/c3: [x, y, z]
+
+tool:
+  # link_eef -> link_tcp ao longo do eixo da ferramenta (Lite gripper, ver
+  # src/xarm_gazebo/LAB.md).  A cinemática dos LW1-LW3 é a do link_eef.
+  tcp_offset: 0.0836
+  # link_eef -> pontas dos dedos fechados (toque do T-01): 6 mm além do TCP.
+  touch_offset: 0.0896
+
+board:
+  cell_size: 0.060
+  supply_y: 0.140
+  supply_pitch: 0.045
+  supply_x_count: 5
+  supply_o_count: 4
+  grid_height: 0.004      # altura das linhas da grelha (0 para a grelha em papel)
+  mark_height: 0.025      # topo das marcas acima da bancada
+  # Alturas do link_tcp acima da bancada.
+  # grasp_height 17 mm: pontas dos dedos a 11 mm, 5 mm acima das barras do X
+  #   (6 mm) e 14 mm de cilindro entre os dedos (lite6_tictactoe/README.md).
+  grasp_height: 0.017
+  # flight_height: a base da marca transportada fica flight - grasp acima da
+  #   bancada, ou seja flight - grasp - mark_height = 28 mm acima do topo das
+  #   marcas colocadas (PR-05: limiar 10 mm, alvo 20 mm).
+  flight_height: 0.070
+  wait_height: 0.070      # pose de espera acima da marca na reserva
+
+motion:
+  # Lei de velocidade (3.2, FR-04): velocidades do TCP em m/s.
+  v_peak: 0.080
+  v_contact: 0.010
+  acceleration: 0.25      # m/s^2, rampas trapezoidais
+  # Os últimos final_approach metros antes do contacto fazem-se a v_contact.
+  # Na preensão o contacto começa quando as pontas passam o topo do cilindro,
+  # 14 mm acima da altura de preensão: 20 mm cobrem esse troço com margem.
+  final_approach: 0.020
+  # Margem antes do segmento final, já a v_contact, para que o atraso de
+  # seguimento do controlador não leve velocidade de trânsito para dentro dele.
+  approach_guard: 0.005
+  dt: 0.05                # período de amostragem da referência cartesiana
+  qdot_max: 1.50          # rad/s, teto da velocidade de junta comandada
+  joint_move_min_duration: 1.0
+  # Singularidades (FR-07, LW3).  sigma_min: menor valor singular do Jacobiano
+  # abaixo do qual o movimento é recusado / abortado.
+  sigma_min: 0.02
+  # Com a ferramenta vertical o anel de alinhamento do punho (q5 = 0) cruza o
+  # tabuleiro (fila 1 e lugares x1, o1).  wrist_pass: true tolera sigma abaixo
+  # de sigma_min só se |q5| < wrist_band_deg e o passo de junta entre amostras
+  # ficar abaixo de max_ik_step (não há mudança de configuração).  Com false,
+  # essas casas são recusadas com motivo.
+  wrist_pass: true
+  wrist_band_deg: 4.0
+  max_ik_step: 0.20       # rad entre amostras consecutivas
+  joint_limit_margin_deg: 5.0
+  joint_tolerance: 0.018
+  pose_tolerance: 0.004
+  segment_timeout: 10.0
+  # Home: ferramenta vertical, fora do tabuleiro, longe de singularidades
+  # (sigma_min ~ 0.11).  q = 0 é uma singularidade do punho (q5 = 0).
+  home: [0.0, -0.3, 0.4, 0.0, 0.7, 0.0]
+
+gripper:
+  open: 0.0089
+  closed: 0.0
+  duration: 1.5
+  # finger_joint1 fechado sobre uma marca pára a ~2.2-3 mm; 0 = fechou no vazio.
+  grasp_min: 0.0015
+  grasp_max: 0.0045
+
+# Teste de aborto por singularidade (T-08 b): linha cartesiana do TCP, com a
+# ferramenta vertical, que se aproxima do alinhamento do punho.  Aqui o
+# wrist_pass NUNCA se aplica e o limiar é sigma_abort.
+singularity_test:
+  start: [0.200, 0.000, 0.150]
+  end: [0.200, 0.000, 0.020]
+  sigma_abort: 0.05
+
+topics:
+  joint_states: /joint_states
+  arm_action: /lite6_traj_controller/follow_joint_trajectory
+  gripper_action: /lite_gripper_traj_controller/follow_joint_trajectory
+  stop: /lite6_challenge/stop        # std_msgs/Bool: true pára, false reativa
+  status: /lite6_challenge/status
+  command: /lite6_challenge/command  # std_msgs/String: jogadas do adversário
+
+session:
+  # FR-01 no robô real: abre a sessão segura do LW0 pelo SDK (limpar erros,
+  # modo reduzido, fronteira do TCP, ativar movimento).  No simulador não há
+  # controlador UFACTORY, por isso fica desligado.
+  enabled: false
+  ip: 192.168.1.182
+  reduced_max_joint_speed: 54.0      # graus/s
+  reduced_max_tcp_speed: 150.0       # mm/s
+  tcp_boundary: [400, 50, 300, -300, 400, -10]   # mm [Xmax, Xmin, Ymax, Ymin, Zmax, Zmin]
+
+game:
+  robot_mark: X
+  # Lugares que têm marca no início (os que se deixam vazios à mão saem daqui).
+  supply_occupied: [x1, x2, x3, x4, x5, o1, o2, o3, o4]
+
+logging:
+  directory: /home/ros/dev_ws/src/challenge/results
